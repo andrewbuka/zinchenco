@@ -256,6 +256,21 @@ function valid_choices( $choices, $self ) {
     return $count === 3 ? true : api_error( 'choice', 'Один из выбранных сотрудников недоступен.' );
 }
 
+function lock_active_candidates( $ids ) {
+    global $wpdb;
+    $ids = array_values( array_unique( array_map( 'intval', $ids ) ) );
+    if ( ! $ids ) {
+        return false;
+    }
+    sort( $ids, SORT_NUMERIC );
+    $placeholders = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+    $locked = $wpdb->get_col( $wpdb->prepare(
+        'SELECT id FROM ' . table( 'people' ) . " WHERE active=1 AND id IN ($placeholders) ORDER BY id FOR UPDATE",
+        $ids
+    ) );
+    return count( $locked ) === count( $ids );
+}
+
 function api_vote( $request ) {
     global $wpdb;
     api_headers();
@@ -279,6 +294,14 @@ function api_vote( $request ) {
     $drafts = table( 'drafts' );
     $votes = table( 'votes' );
     $wpdb->query( 'START TRANSACTION' );
+    $self_active = $wpdb->get_var( $wpdb->prepare(
+        'SELECT active FROM ' . table( 'people' ) . ' WHERE id=%d FOR UPDATE',
+        $row['employee_id']
+    ) );
+    if ( (int) $self_active !== 1 ) {
+        $wpdb->query( 'ROLLBACK' );
+        return api_error( 'session', 'Сотрудник исключён из голосования. Обновите страницу.', 403 );
+    }
     $status = $wpdb->get_row( $wpdb->prepare(
         "SELECT completed_stage FROM $progress WHERE employee_id=%d FOR UPDATE", $row['employee_id']
     ), ARRAY_A );
@@ -296,6 +319,10 @@ function api_vote( $request ) {
         return api_error( 'sequence', 'Сначала завершите предыдущую номинацию.', 409 );
     }
     if ( $stage < 3 ) {
+        if ( ! lock_active_candidates( $choices ) ) {
+            $wpdb->query( 'ROLLBACK' );
+            return api_error( 'choice', 'Один из выбранных сотрудников уже недоступен. Обновите страницу.', 409 );
+        }
         $ok = $wpdb->insert( $drafts, array(
             'employee_id' => $row['employee_id'], 'nomination' => $stage,
             'choices' => wp_json_encode( $choices ), 'confirmed_at' => utc_now(),
@@ -326,6 +353,14 @@ function api_vote( $request ) {
         $ballots[ (int) $saved['nomination'] ] = $ids;
     }
     $ballots[3] = $choices;
+    $all_candidates = array();
+    foreach ( $ballots as $ids ) {
+        $all_candidates = array_merge( $all_candidates, $ids );
+    }
+    if ( ! lock_active_candidates( $all_candidates ) ) {
+        $wpdb->query( 'ROLLBACK' );
+        return api_error( 'choice', 'Один из выбранных сотрудников уже недоступен. Обновите страницу.', 409 );
+    }
     foreach ( $ballots as $nomination => $ids ) {
         foreach ( $ids as $candidate ) {
             $ok = $wpdb->query( $wpdb->prepare(

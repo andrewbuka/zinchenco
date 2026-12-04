@@ -301,6 +301,7 @@ function ranking( $nomination ) {
     $rows = $wpdb->get_results( $wpdb->prepare(
         "SELECT e.id,e.first_name,e.last_name,e.position,e.department,COALESCE(v.votes,0) AS votes
         FROM $people e LEFT JOIN $votes v ON v.candidate_id=e.id AND v.nomination=%d
+        WHERE e.active=1
         ORDER BY votes DESC,e.surname_key ASC,e.first_name ASC,e.id ASC", $nomination
     ), ARRAY_A );
     $finished = statistics()['finished'];

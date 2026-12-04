@@ -34,5 +34,6 @@
 .mae-danger{border-color:#e4b7aa}
 .mae-export-row{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid #e6ebe4}
 .mae-export-row strong{min-width:230px}
+.mae-person-action form{margin:0}
 @media(max-width:850px){.mae-metrics,.mae-leaders{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.mae-metrics,.mae-leaders{grid-template-columns:1fr}.mae-admin-head{padding:20px}.mae-admin-card{padding:16px}.mae-export-row{flex-wrap:wrap}.mae-export-row strong{width:100%}}

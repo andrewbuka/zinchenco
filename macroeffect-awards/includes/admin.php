@@ -52,6 +52,7 @@ function register_admin_actions() {
         'mae_preview_import' => 'handle_preview_import',
         'mae_commit_import' => 'handle_commit_import',
         'mae_save_employee' => 'handle_save_employee',
+        'mae_toggle_employee' => 'handle_toggle_employee',
         'mae_save_settings' => 'handle_save_settings',
         'mae_reset' => 'handle_reset',
         'mae_export' => 'handle_export',
@@ -186,25 +187,38 @@ function page_people() {
     $search = isset( $_GET['search'] ) ? clean_text( wp_unslash( $_GET['search'] ) ) : '';
     $status_filter = isset( $_GET['status'] ) ? sanitize_key( $_GET['status'] ) : '';
     $all = get_people( false );
+    $active_count = count( array_filter( $all, function ( $person ) { return (int) $person['active'] === 1; } ) );
     $progress = array();
     foreach ( $wpdb->get_results( 'SELECT employee_id,completed_stage,finished_at FROM ' . table( 'progress' ), ARRAY_A ) as $row ) {
         $progress[ $row['employee_id'] ] = $row;
     }
-    echo '<div class="mae-admin-card"><h2>Список сотрудников (' . count( $all ) . ')</h2><form method="get" class="mae-filter"><input type="hidden" name="page" value="mae-people">';
+    echo '<div class="mae-admin-card"><h2>Список сотрудников (участвуют: ' . $active_count . '; исключены: ' .
+        ( count( $all ) - $active_count ) . ')</h2><p>Исключение убирает сотрудника из входа, списка кандидатов и рейтингов. Запись можно восстановить. Если сотрудник уже участвовал, получил голоса или указан в подтверждённом выборе, исключение блокируется.</p>';
+    echo '<form method="get" class="mae-filter"><input type="hidden" name="page" value="mae-people">';
     echo '<input type="search" name="search" placeholder="Имя, фамилия, подразделение" value="' . esc_attr( $search ) . '"><select name="status"><option value="">Все статусы</option>';
-    foreach ( array( 'none' => 'Не голосовал', 'started' => 'В процессе', 'done' => 'Завершено' ) as $key => $label ) {
+    foreach ( array( 'none' => 'Не голосовал', 'started' => 'В процессе', 'done' => 'Завершено', 'excluded' => 'Исключён' ) as $key => $label ) {
         echo '<option value="' . esc_attr( $key ) . '"' . selected( $status_filter, $key, false ) . '>' . esc_html( $label ) . '</option>';
     }
     echo '</select><button class="button">Найти</button></form>';
-    echo '<div class="mae-table-scroll"><table class="widefat striped"><thead><tr><th>ID</th><th>Имя и фамилия</th><th>Должность</th><th>Подразделение</th><th>Статус</th><th>Номинаций</th><th>Завершено</th></tr></thead><tbody>';
+    echo '<div class="mae-table-scroll"><table class="widefat striped"><thead><tr><th>ID</th><th>Имя и фамилия</th><th>Должность</th><th>Подразделение</th><th>Статус</th><th>Номинаций</th><th>Завершено</th><th>Действие</th></tr></thead><tbody>';
     foreach ( $all as $person ) {
         $stage = isset( $progress[$person['id']] ) ? (int) $progress[$person['id']]['completed_stage'] : 0;
+        $status_key = ! $person['active'] ? 'excluded' : ( $stage >= 3 ? 'done' : ( $stage > 0 ? 'started' : 'none' ) );
         if ( $search && strpos( normalize( $person['first_name'] . ' ' . $person['last_name'] . ' ' . $person['department'] ), normalize( $search ) ) === false ) { continue; }
-        if ( $status_filter === 'none' && $stage !== 0 || $status_filter === 'started' && ( $stage < 1 || $stage > 2 ) || $status_filter === 'done' && $stage !== 3 ) { continue; }
+        if ( $status_filter && $status_filter !== $status_key ) { continue; }
         echo '<tr><td>' . (int) $person['id'] . '</td><td><a href="' . esc_url( admin_link( 'mae-people', array( 'edit' => $person['id'] ) ) ) . '">' .
             esc_html( $person['first_name'] . ' ' . $person['last_name'] ) . '</a></td><td>' . esc_html( $person['position'] ) . '</td><td>' .
-            esc_html( $person['department'] ) . '</td><td>' . esc_html( person_status( $stage ) ) . '</td><td>' . $stage . '/3</td><td>' .
-            esc_html( ! empty( $progress[$person['id']]['finished_at'] ) ? $progress[$person['id']]['finished_at'] . ' UTC' : '—' ) . '</td></tr>';
+            esc_html( $person['department'] ) . '</td><td>' . esc_html( $status_key === 'excluded' ? 'Исключён' : person_status( $stage ) ) .
+            '</td><td>' . $stage . '/3</td><td>' .
+            esc_html( ! empty( $progress[$person['id']]['finished_at'] ) ? $progress[$person['id']]['finished_at'] . ' UTC' : '—' ) . '</td>';
+        $mode = $status_key === 'excluded' ? 'restore' : 'exclude';
+        echo '<td class="mae-person-action"><form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) .
+            '"><input type="hidden" name="action" value="mae_toggle_employee"><input type="hidden" name="employee_id" value="' .
+            (int) $person['id'] . '"><input type="hidden" name="mode" value="' . esc_attr( $mode ) . '">';
+        wp_nonce_field( 'mae_toggle_employee_' . (int) $person['id'] );
+        echo '<button type="submit" class="button button-small"' .
+            ( $mode === 'exclude' ? ' onclick="return confirm(\'Исключить сотрудника из голосования?\')"' : '' ) .
+            '>' . ( $mode === 'exclude' ? 'Исключить' : 'Вернуть' ) . '</button></form></td></tr>';
     }
     echo '</tbody></table></div></div>';
     $edit_id = isset( $_GET['edit'] ) ? absint( $_GET['edit'] ) : 0;
@@ -345,6 +359,75 @@ function handle_save_employee() {
     }
     admin_redirect( 'mae-people', $ok === false ? array( 'mae_error' => 'Не удалось сохранить сотрудника.' ) :
         array( 'mae_notice' => 'Сотрудник сохранён.', 'edit' => $id ) );
+}
+
+function handle_toggle_employee() {
+    global $wpdb;
+    require_admin();
+    $id = isset( $_POST['employee_id'] ) ? absint( $_POST['employee_id'] ) : 0;
+    if ( ! $id ) {
+        admin_redirect( 'mae-people', array( 'mae_error' => 'Сотрудник не выбран.' ) );
+    }
+    check_admin_referer( 'mae_toggle_employee_' . $id );
+    $mode = isset( $_POST['mode'] ) ? sanitize_key( $_POST['mode'] ) : '';
+    if ( ! in_array( $mode, array( 'exclude', 'restore' ), true ) || ! transactional_tables() ) {
+        admin_redirect( 'mae-people', array( 'mae_error' => 'Действие недоступно.' ) );
+    }
+    $people = table( 'people' );
+    $progress = table( 'progress' );
+    $drafts = table( 'drafts' );
+    $votes = table( 'votes' );
+    $sessions = table( 'sessions' );
+    $fail = function ( $message ) use ( $wpdb ) {
+        $wpdb->query( 'ROLLBACK' );
+        admin_redirect( 'mae-people', array( 'mae_error' => $message ) );
+    };
+    if ( $wpdb->query( 'START TRANSACTION' ) === false ) {
+        admin_redirect( 'mae-people', array( 'mae_error' => 'Не удалось начать изменение списка.' ) );
+    }
+    $person = $wpdb->get_row( $wpdb->prepare(
+        "SELECT id,active FROM $people WHERE id=%d FOR UPDATE", $id
+    ), ARRAY_A );
+    if ( ! $person ) {
+        $fail( 'Сотрудник не найден.' );
+    }
+    $desired = $mode === 'restore' ? 1 : 0;
+    if ( (int) $person['active'] === $desired ) {
+        $wpdb->query( 'ROLLBACK' );
+        admin_redirect( 'mae-people', array( 'mae_notice' => 'Статус сотрудника уже изменён.' ) );
+    }
+    if ( $mode === 'exclude' ) {
+        $stage = $wpdb->get_var( $wpdb->prepare(
+            "SELECT completed_stage FROM $progress WHERE employee_id=%d FOR UPDATE", $id
+        ) );
+        if ( $stage === null || (int) $stage > 0 ) {
+            $fail( 'Сотрудник уже начал голосование. Исключение заблокировано, чтобы сохранить результаты.' );
+        }
+        $received = $wpdb->get_var( $wpdb->prepare(
+            "SELECT COALESCE(SUM(votes),0) FROM $votes WHERE candidate_id=%d", $id
+        ) );
+        if ( $wpdb->last_error || (int) $received > 0 ) {
+            $fail( 'Сотрудник уже получил голоса или результаты недоступны для проверки. Исключение заблокировано.' );
+        }
+        $draft_rows = $wpdb->get_results( "SELECT choices FROM $drafts FOR UPDATE", ARRAY_A );
+        if ( ! is_array( $draft_rows ) || $wpdb->last_error ) {
+            $fail( 'Не удалось проверить незавершённые анкеты.' );
+        }
+        foreach ( $draft_rows as $draft ) {
+            $choices = json_decode( $draft['choices'], true );
+            if ( is_array( $choices ) && in_array( $id, $choices, true ) ) {
+                $fail( 'Сотрудник указан в подтверждённом выборе. Исключение пока заблокировано.' );
+            }
+        }
+    }
+    $updated = $wpdb->update( $people, array( 'active' => $desired, 'updated_at' => utc_now() ),
+        array( 'id' => $id ), array( '%d', '%s' ), array( '%d' ) );
+    if ( $updated !== 1 || ( $mode === 'exclude' && $wpdb->delete( $sessions, array( 'employee_id' => $id ), array( '%d' ) ) === false ) ||
+        $wpdb->query( 'COMMIT' ) === false ) {
+        $fail( 'Не удалось изменить участие сотрудника.' );
+    }
+    admin_redirect( 'mae-people', array( 'mae_notice' => $mode === 'exclude' ?
+        'Сотрудник исключён из голосования. Его можно вернуть кнопкой «Вернуть».' : 'Сотрудник снова участвует в голосовании.' ) );
 }
 
 function handle_save_settings() {

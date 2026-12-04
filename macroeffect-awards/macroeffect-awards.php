@@ -2,7 +2,7 @@
 /**
  * Plugin Name: МАКРОЭФФЕКТ — 2026
  * Description: Премия признания коллег: голосование, импорт сотрудников и результаты.
- * Version: 1.0.1
+ * Version: 1.0.2
  * Requires PHP: 7.4
  * Text Domain: macroeffect-awards
  */
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 define( 'MAE2026_PATH', plugin_dir_path( __FILE__ ) );
 define( 'MAE2026_URL', plugin_dir_url( __FILE__ ) );
-define( 'MAE2026_VERSION', '1.0.1' );
+define( 'MAE2026_VERSION', '1.0.2' );
 
 // Keep whitespace emitted by an older theme out of this plugin's JSON responses.
 if ( isset( $_SERVER['REQUEST_URI'] ) && strpos( $_SERVER['REQUEST_URI'], 'macroeffect/v1' ) !== false ) {
